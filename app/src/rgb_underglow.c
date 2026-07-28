@@ -55,8 +55,14 @@ enum rgb_underglow_effect {
     UNDERGLOW_EFFECT_GRADIENT,
     UNDERGLOW_EFFECT_HIGHLIGHT,
     UNDERGLOW_EFFECT_LOCATE,
+    UNDERGLOW_EFFECT_BITS,
     UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
 };
+
+// The bits effect shows one bit plane of each LED's index at a time, holding
+// each for four seconds and colouring it so the plane can be told apart.
+#define BITS_PLANES 6
+#define BITS_TICKS_PER_PLANE 80
 
 // Ticks the locate effect spends on each LED. The tick timer runs at 50ms, so
 // 20 of them is one LED per second - slow enough to follow by eye.
@@ -322,6 +328,29 @@ static void zmk_rgb_underglow_effect_locate(void) {
     }
 }
 
+// Lights every LED whose index has the current bit set, one bit plane at a
+// time. Six planes cover indexes 0-63, so photographing each plane once is
+// enough to read every LED's index off the board - and because each plane is a
+// still image, it survives a shaky camera far better than a moving dot does.
+// The plane is derived from animation_step, which select_effect zeroes, so both
+// halves start on the same plane.
+static void zmk_rgb_underglow_effect_bits(void) {
+    uint8_t plane = (state.animation_step / BITS_TICKS_PER_PLANE) % BITS_PLANES;
+
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+
+        // A distinct hue per plane, so a photo is self-identifying.
+        hsb.h = plane * (HUE_MAX / BITS_PLANES);
+        hsb.s = SAT_MAX;
+        hsb.b = ((i >> plane) & 1) ? state.color.b : 0;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+
+    state.animation_step = (state.animation_step + 1) % (BITS_TICKS_PER_PLANE * BITS_PLANES);
+}
+
 static void zmk_rgb_underglow_tick(struct k_work *work) {
     switch (state.current_effect) {
     case UNDERGLOW_EFFECT_SOLID:
@@ -353,6 +382,9 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
         break;
     case UNDERGLOW_EFFECT_LOCATE:
         zmk_rgb_underglow_effect_locate();
+        break;
+    case UNDERGLOW_EFFECT_BITS:
+        zmk_rgb_underglow_effect_bits();
         break;
     }
 

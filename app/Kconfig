@@ -323,7 +323,7 @@ config ZMK_RGB_UNDERGLOW_SPD_START
 
 config ZMK_RGB_UNDERGLOW_EFF_START
     int "RGB underglow start effect int value related to the effect enum list"
-    range 0 9
+    range 0 10
 
 config ZMK_RGB_UNDERGLOW_HIGHLIGHT_LEDS
     string "LEDs lit by the highlight effect, as comma separated indexes"
