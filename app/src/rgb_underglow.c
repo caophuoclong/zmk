@@ -54,8 +54,13 @@ enum rgb_underglow_effect {
     UNDERGLOW_EFFECT_FIRE,
     UNDERGLOW_EFFECT_GRADIENT,
     UNDERGLOW_EFFECT_HIGHLIGHT,
+    UNDERGLOW_EFFECT_LOCATE,
     UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
 };
+
+// Ticks the locate effect spends on each LED. The tick timer runs at 50ms, so
+// 20 of them is one LED per second - slow enough to follow by eye.
+#define LOCATE_TICKS_PER_LED 20
 
 // Length of the lit run in the chase effect.
 #define CHASE_TAIL 4
@@ -289,6 +294,34 @@ static void zmk_rgb_underglow_effect_highlight(void) {
     }
 }
 
+// Walks a single lit LED along the chain, one LED per second, so the physical
+// order of the strip can be read off and mapped to keys. LED 0 stays dimly lit
+// throughout to mark where the sequence restarts.
+static uint16_t locate_ticks;
+
+static void zmk_rgb_underglow_effect_locate(void) {
+    uint16_t index = state.animation_step % STRIP_NUM_PIXELS;
+
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+
+        if (i == index) {
+            hsb.b = state.color.b;
+        } else if (i == 0) {
+            hsb.b = state.color.b / 6;
+        } else {
+            hsb.b = 0;
+        }
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+
+    if (++locate_ticks >= LOCATE_TICKS_PER_LED) {
+        locate_ticks = 0;
+        state.animation_step = (index + 1) % STRIP_NUM_PIXELS;
+    }
+}
+
 static void zmk_rgb_underglow_tick(struct k_work *work) {
     switch (state.current_effect) {
     case UNDERGLOW_EFFECT_SOLID:
@@ -317,6 +350,9 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
         break;
     case UNDERGLOW_EFFECT_HIGHLIGHT:
         zmk_rgb_underglow_effect_highlight();
+        break;
+    case UNDERGLOW_EFFECT_LOCATE:
+        zmk_rgb_underglow_effect_locate();
         break;
     }
 
