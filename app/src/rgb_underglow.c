@@ -49,8 +49,19 @@ enum rgb_underglow_effect {
     UNDERGLOW_EFFECT_BREATHE,
     UNDERGLOW_EFFECT_SPECTRUM,
     UNDERGLOW_EFFECT_SWIRL,
+    UNDERGLOW_EFFECT_CHASE,
+    UNDERGLOW_EFFECT_TWINKLE,
+    UNDERGLOW_EFFECT_FIRE,
+    UNDERGLOW_EFFECT_GRADIENT,
+    UNDERGLOW_EFFECT_HIGHLIGHT,
     UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
 };
+
+// Length of the lit run in the chase effect.
+#define CHASE_TAIL 4
+
+// How far the gradient effect spreads across the strip, in degrees of hue.
+#define GRADIENT_SPREAD 120
 
 struct rgb_underglow_state {
     struct zmk_led_hsb color;
@@ -175,6 +186,109 @@ static void zmk_rgb_underglow_effect_swirl(void) {
     state.animation_step = state.animation_step % HUE_MAX;
 }
 
+// A short bright run travelling around the strip, fading towards its tail.
+static void zmk_rgb_underglow_effect_chase(void) {
+    uint16_t head = (state.animation_step * STRIP_NUM_PIXELS) / HUE_MAX;
+
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+        uint16_t dist = (i + STRIP_NUM_PIXELS - head) % STRIP_NUM_PIXELS;
+
+        hsb.b = (dist < CHASE_TAIL) ? (state.color.b * (CHASE_TAIL - dist)) / CHASE_TAIL : 0;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+
+    state.animation_step += state.animation_speed * 3;
+    state.animation_step %= HUE_MAX;
+}
+
+// Random pixels light up and then fade back out.
+static uint8_t twinkle_level[STRIP_NUM_PIXELS];
+
+static void zmk_rgb_underglow_effect_twinkle(void) {
+    uint8_t fade = state.animation_speed * 2;
+
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        if (twinkle_level[i] > 0) {
+            twinkle_level[i] = (twinkle_level[i] > fade) ? twinkle_level[i] - fade : 0;
+        } else if ((rand() % 64) == 0) {
+            twinkle_level[i] = BRT_MAX;
+        }
+
+        struct zmk_led_hsb hsb = state.color;
+        hsb.b = (state.color.b * twinkle_level[i]) / BRT_MAX;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+}
+
+// Flickering reds and oranges. Ignores the configured hue on purpose.
+static void zmk_rgb_underglow_effect_fire(void) {
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+
+        hsb.h = rand() % 40;
+        hsb.s = SAT_MAX;
+        hsb.b = (state.color.b * (40 + (rand() % 61))) / BRT_MAX;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+}
+
+// Static hue ramp across the strip, starting from the configured colour.
+static void zmk_rgb_underglow_effect_gradient(void) {
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+
+        hsb.h = (state.color.h + (GRADIENT_SPREAD * i) / STRIP_NUM_PIXELS) % HUE_MAX;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_min_max(hsb));
+    }
+}
+
+// Lights the LEDs listed in CONFIG_ZMK_RGB_UNDERGLOW_HIGHLIGHT_LEDS at the
+// configured brightness and dims everything else, so a chosen set of keys can
+// be picked out of the strip.
+static bool highlight_leds[STRIP_NUM_PIXELS];
+static bool highlight_leds_parsed;
+
+static void zmk_rgb_underglow_parse_highlight(void) {
+    const char *cursor = CONFIG_ZMK_RGB_UNDERGLOW_HIGHLIGHT_LEDS;
+
+    while (*cursor != '\0') {
+        char *end;
+        long index = strtol(cursor, &end, 10);
+
+        if (end == cursor) {
+            cursor++;
+            continue;
+        }
+
+        if (index >= 0 && index < STRIP_NUM_PIXELS) {
+            highlight_leds[index] = true;
+        }
+
+        cursor = end;
+    }
+
+    highlight_leds_parsed = true;
+}
+
+static void zmk_rgb_underglow_effect_highlight(void) {
+    if (!highlight_leds_parsed) {
+        zmk_rgb_underglow_parse_highlight();
+    }
+
+    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+        struct zmk_led_hsb hsb = state.color;
+
+        hsb.b = highlight_leds[i] ? state.color.b : state.color.b / 8;
+
+        pixels[i] = hsb_to_rgb(hsb_scale_zero_max(hsb));
+    }
+}
+
 static void zmk_rgb_underglow_tick(struct k_work *work) {
     switch (state.current_effect) {
     case UNDERGLOW_EFFECT_SOLID:
@@ -188,6 +302,21 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
         break;
     case UNDERGLOW_EFFECT_SWIRL:
         zmk_rgb_underglow_effect_swirl();
+        break;
+    case UNDERGLOW_EFFECT_CHASE:
+        zmk_rgb_underglow_effect_chase();
+        break;
+    case UNDERGLOW_EFFECT_TWINKLE:
+        zmk_rgb_underglow_effect_twinkle();
+        break;
+    case UNDERGLOW_EFFECT_FIRE:
+        zmk_rgb_underglow_effect_fire();
+        break;
+    case UNDERGLOW_EFFECT_GRADIENT:
+        zmk_rgb_underglow_effect_gradient();
+        break;
+    case UNDERGLOW_EFFECT_HIGHLIGHT:
+        zmk_rgb_underglow_effect_highlight();
         break;
     }
 
