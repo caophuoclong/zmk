@@ -546,7 +546,11 @@ int zmk_rgb_underglow_set_hsb(struct zmk_led_hsb color) {
 
     state.color = color;
 
-    return 0;
+    // On a split keyboard the relative hue/saturation/brightness commands are
+    // rewritten to an absolute RGB_COLOR_HSB before being run, so this is the
+    // only path colour changes take on either half. Without saving here they
+    // are lost on the next power cycle, unlike every other underglow change.
+    return zmk_rgb_underglow_save_state();
 }
 
 struct zmk_led_hsb zmk_rgb_underglow_calc_hue(int direction) {
